@@ -7,6 +7,7 @@ Infraestrutura Kubernetes do FIAP SOAT Tech Challenge, Fase 3: bootstrap da Azur
 - [Estrutura](#estrutura)
 - [Cluster AKS](#cluster-aks)
 - [API Gateway](#api-gateway)
+- [Observabilidade no New Relic](#observabilidade-no-new-relic)
 - [Decisões](#decisões)
 - [Pipeline](#pipeline)
 - [Rodando localmente](#rodando-localmente)
@@ -17,6 +18,7 @@ Infraestrutura Kubernetes do FIAP SOAT Tech Challenge, Fase 3: bootstrap da Azur
 ```
 bootstrap/   script manual que cria o estado remoto, o Key Vault e a identidade dos pipelines (ver bootstrap/README.md)
 terraform/   cluster AKS, ingress, agente do New Relic e segredos das aplicações
+observability/  dashboards, alertas e monitor de uptime no New Relic (ticket 53), com estado e pipeline próprios
 ```
 
 ## Cluster AKS
@@ -48,6 +50,19 @@ Quando a requisição traz `Authorization`, o gateway valida o JWT (assinatura c
 
 O Ingress da API em cada namespace precisa declarar o host do output `api_hosts` (ticket 52).
 
+## Observabilidade no New Relic
+
+Terraform em `observability/` (ticket 53), com o provider `newrelic`. O estado é próprio (`observability.tfstate`), e o pipeline também (`.github/workflows/observability.yml`, só para mudanças nessa pasta). Ele só roda quando as credenciais do New Relic existem.
+
+| O quê | Detalhe |
+|---|---|
+| Dashboard `AutoRepair (<env>)`, um por ambiente | **Negócio:** OS abertas hoje, volume diário de OS (30 dias), tempo médio por status, falhas de integração, login por CPF por resultado. **APIs:** latência p50/p95/p99, requisições por status, rotas com 5xx, duração do login na function. **Kubernetes:** CPU e memória dos pods do namespace e dos nós, réplicas do HPA |
+| Alertas (só produção), política `AutoRepair - produção` | 5xx nas rotas de OS; falha de integração (e-mail ou webhook); mais de 30 logins com CPF inexistente em 5 min; uptime falhando |
+| Monitor de uptime | Ping a cada 5 min em `<gateway>/prod/health/live`, de São Paulo e da Virgínia |
+| Notificação | E-mail para `ALERT_EMAIL` |
+
+Variáveis e segredos da organização: `NEW_RELIC_ACCOUNT_ID`, `NEW_RELIC_REGION` (opcional, `US` por padrão), `ALERT_EMAIL` e o segredo `NEW_RELIC_API_KEY`. É uma **User API key** (`NRAK-...`), diferente da license key de ingestão `NEW_RELIC_LICENSE_KEY` do cluster.
+
 ## Decisões
 
 O refinamento (backlog da API, ticket 50) fechou: AKS no tier Free, de 1 a 2 nós de 2 vCPUs, um cluster para os dois ambientes, ingress controller e agente do New Relic no cluster.
@@ -65,6 +80,10 @@ Propostas pelo assistente na sessão autônoma de 2026-12-26, **ainda não revis
 9. **A rota `/auth` é criada pelo repo da function, não por este (desvio do que foi dito ao usuário antes).** Na conversa sobre o API Management, o assistente disse que a chave da function iria para o Key Vault e seria lida daqui. Na implementação, isso criou uma dependência circular: este repo teria de ler um segredo que só existe depois do `apply` da function, que por sua vez depende do Key Vault e do banco provisionados antes. O repo da function, que conhece a própria URL e a própria chave, registra a sua API no gateway existente (que encontra pelo resource group). A chave nunca sai da Azure. Rejeitado: o fluxo pelo Key Vault, que exigiria aplicar este repo duas vezes na primeira subida.
 10. **Sem limite de requisições por IP: o tier Consumption não tem `rate-limit-by-key`.** A mitigação do login só com CPF (decisão 2 do ticket 45, "limitar requisições por IP no gateway") **não é possível neste tier**. A política `rate-limit` existe, mas conta por assinatura (subscription key), e o login é anônimo. **Decisão pendente do usuário.** Alternativas: (a) manter o Consumption e compensar com um alerta no New Relic sobre `auth.customer.authentications{result=customer_not_found}` (ticket 53), registrando o risco no ADR (ticket 54); (b) limitar a escala da function (`maximum_instance_count`), o que limita a vazão total mas não por IP; (c) Kong no cluster, o plano B do refinamento, que tem limite por IP mas põe o `/auth` atrás do AKS; (d) tier Developer do API Management, com custo fixo mensal que o crédito não comporta. O assistente recomenda (a) + (b).
 11. **Backend em HTTP para o IP público do ingress.** O tráfego do gateway até o Traefik não é criptografado, e o IP do ingress aceita conexões diretas, que pulam a validação de JWT do gateway (a API continua validando). Rede privada (VNet no gateway) não existe no tier Consumption. Custo aceito num projeto acadêmico; registrar no ADR.
+12. **"Falha no processamento de OS" (o backlog pedia que fosse definida) virou três sinais:** 5xx nas rotas `service-orders`, falha de integração (o e-mail de status não saiu, ou o webhook de orçamento terminou em erro) e API fora do ar. Erros 4xx não entram, porque são regra de negócio respondida corretamente (transição inválida, por exemplo). Rejeitado: alertar sobre qualquer `DomainException`, que dispararia a cada uso errado da API.
+13. **Alertas só em produção, dashboards nos dois ambientes.** Homologação é onde se testa o que dá errado; alertar lá seria ruído.
+14. **Uptime pelo gateway, em `/health/live`.** O monitor passa pelo mesmo caminho do cliente (gateway → Traefik → API) sem tocar o banco. `/health/ready` consultaria o Azure SQL a cada 5 minutos, impediria o auto-pause e gastaria a cota gratuita. Para isso o gateway ganhou a rota `/<env>/health/live` (só `GET`, sem JWT). Monitor do tipo ping (`SIMPLE`): pelo plano do New Relic conhecido pelo assistente, monitores ping não contam no limite de checagens do plano gratuito. **A conferir** na conta antes do `apply`.
+15. **Estado e pipeline separados do cluster.** As credenciais do New Relic podem não existir quando o cluster sobe pela primeira vez. Com tudo junto, o provider `newrelic` exigiria a chave mesmo sem nenhum dashboard. Separado, o cluster sobe sem depender do New Relic e a observabilidade entra depois.
 
 ## Pipeline
 
