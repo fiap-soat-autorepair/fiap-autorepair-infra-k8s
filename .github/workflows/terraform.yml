@@ -44,8 +44,8 @@ jobs:
     name: Format and Validate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: 1.16.6
       - run: terraform fmt -check -recursive
@@ -59,8 +59,8 @@ jobs:
     needs: validate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: 1.16.6
       - run: terraform init -backend-config="resource_group_name=$TFSTATE_RESOURCE_GROUP" -backend-config="storage_account_name=$TFSTATE_STORAGE_ACCOUNT"
@@ -77,8 +77,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: homologacao
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: 1.16.6
       - run: terraform init -backend-config="resource_group_name=$TFSTATE_RESOURCE_GROUP" -backend-config="storage_account_name=$TFSTATE_STORAGE_ACCOUNT"
@@ -91,8 +91,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: producao
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: 1.16.6
       - run: terraform init -backend-config="resource_group_name=$TFSTATE_RESOURCE_GROUP" -backend-config="storage_account_name=$TFSTATE_STORAGE_ACCOUNT"
@@ -105,8 +105,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: producao
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: 1.16.6
       - run: terraform init -backend-config="resource_group_name=$TFSTATE_RESOURCE_GROUP" -backend-config="storage_account_name=$TFSTATE_STORAGE_ACCOUNT"
