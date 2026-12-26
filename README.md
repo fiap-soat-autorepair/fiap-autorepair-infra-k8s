@@ -39,6 +39,7 @@ API Management no tier Consumption (`apim-autorepair-<sufixo>`), na frente da AP
 | Caminho no gateway | Destino | Criado por |
 |---|---|---|
 | `/<env>/api/...` | `http://<IP do ingress>/api/...` com `Host: api-<env>.autorepair.internal` → Traefik → API do namespace do ambiente | Este repo |
+| `/<env>/health/live` | `http://<IP do ingress>/health/live` com o `Host` do ambiente, só `GET`, sem JWT | Este repo (para o monitor de uptime, ticket 53) |
 | `/<env>/auth/...` | `https://<function app>/api/v1/auth/...` com a chave da function | Repo `fiap-autorepair-auth-function` |
 
 `<env>` é `hom` ou `prod`. Exemplo: `POST https://apim-autorepair-<sufixo>.azure-api.net/prod/auth/cpf`, depois `GET .../prod/api/v1/me/service-orders` com o token.

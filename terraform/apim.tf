@@ -111,3 +111,60 @@ resource "azurerm_api_management_api_policy" "workshop" {
 
   depends_on = [azurerm_api_management_named_value.jwt_signing_key]
 }
+
+# /<env>/health/... -> /health/... da API, para o monitor de uptime (ticket 53) passar pelo mesmo
+# caminho do cliente. Só GET e sem validação de JWT; o monitor chama só /health/live, que não
+# consulta o banco (cota do Azure SQL free).
+resource "azurerm_api_management_api" "health" {
+  for_each = var.environments
+
+  name                  = "workshop-health-${each.key}"
+  resource_group_name   = azurerm_resource_group.aks.name
+  api_management_name   = azurerm_api_management.main.name
+  revision              = "1"
+  display_name          = "Workshop health (${each.key})"
+  path                  = "${each.key}/health"
+  protocols             = ["https"]
+  service_url           = "http://${azurerm_public_ip.ingress.ip_address}/health"
+  subscription_required = false
+}
+
+resource "azurerm_api_management_api_operation" "health_live" {
+  for_each = var.environments
+
+  operation_id        = "live"
+  api_name            = azurerm_api_management_api.health[each.key].name
+  api_management_name = azurerm_api_management.main.name
+  resource_group_name = azurerm_resource_group.aks.name
+  display_name        = "GET /live"
+  method              = "GET"
+  url_template        = "/live"
+}
+
+resource "azurerm_api_management_api_policy" "health" {
+  for_each = var.environments
+
+  api_name            = azurerm_api_management_api.health[each.key].name
+  api_management_name = azurerm_api_management.main.name
+  resource_group_name = azurerm_resource_group.aks.name
+
+  xml_content = <<-XML
+    <policies>
+      <inbound>
+        <base />
+        <set-header name="Host" exists-action="override">
+          <value>${local.api_hosts[each.key]}</value>
+        </set-header>
+      </inbound>
+      <backend>
+        <base />
+      </backend>
+      <outbound>
+        <base />
+      </outbound>
+      <on-error>
+        <base />
+      </on-error>
+    </policies>
+  XML
+}
