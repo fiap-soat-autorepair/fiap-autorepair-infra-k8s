@@ -1,0 +1,112 @@
+name: Terraform
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "plan mostra o que mudaria; destroy apaga o cluster e o gateway (só na main)"
+        type: choice
+        options: [plan, destroy]
+        default: plan
+
+# Os jobs que entram na Azure só rodam depois do bootstrap, que cria a variável AZURE_CLIENT_ID
+# da organização. Até lá, o pipeline só valida o código.
+
+concurrency:
+  group: terraform-state
+  cancel-in-progress: false
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  TF_VAR_shared_resource_group_name: ${{ vars.SHARED_RESOURCE_GROUP }}
+  TF_VAR_key_vault_name: ${{ vars.KEY_VAULT_NAME }}
+  # Opcional: sem ela, o agente do New Relic não é instalado (ver o README).
+  TF_VAR_new_relic_license_key: ${{ secrets.NEW_RELIC_LICENSE_KEY }}
+  TFSTATE_RESOURCE_GROUP: ${{ vars.SHARED_RESOURCE_GROUP }}
+  TFSTATE_STORAGE_ACCOUNT: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+
+defaults:
+  run:
+    working-directory: terraform
+
+jobs:
+  validate:
+    name: Format and Validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.16.6
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false
+      - run: terraform validate
+
+  # PRs entram na Azure pelo subject "pull_request" da credencial federada, sem environment.
+  plan-pull-request:
+    name: Plan
+    if: github.event_name == 'pull_request' && vars.AZURE_CLIENT_ID != ''
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.16.6
+      - run: terraform init -backend-config="resource_group_name=$TFSTATE_RESOURCE_GROUP" -backend-config="storage_account_name=$TFSTATE_STORAGE_ACCOUNT"
+      - run: terraform plan -lock=false
+
+  # Push na develop (e o plan manual) usam o environment de homologação.
+  plan:
+    name: Plan (develop)
+    if: >-
+      vars.AZURE_CLIENT_ID != '' && (
+      (github.event_name == 'push' && github.ref == 'refs/heads/develop') ||
+      (github.event_name == 'workflow_dispatch' && inputs.action == 'plan'))
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: homologacao
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.16.6
+      - run: terraform init -backend-config="resource_group_name=$TFSTATE_RESOURCE_GROUP" -backend-config="storage_account_name=$TFSTATE_STORAGE_ACCOUNT"
+      - run: terraform plan
+
+  apply:
+    name: Apply
+    if: vars.AZURE_CLIENT_ID != '' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: producao
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.16.6
+      - run: terraform init -backend-config="resource_group_name=$TFSTATE_RESOURCE_GROUP" -backend-config="storage_account_name=$TFSTATE_STORAGE_ACCOUNT"
+      - run: terraform apply -auto-approve
+
+  destroy:
+    name: Destroy
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'destroy' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: producao
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.16.6
+      - run: terraform init -backend-config="resource_group_name=$TFSTATE_RESOURCE_GROUP" -backend-config="storage_account_name=$TFSTATE_STORAGE_ACCOUNT"
+      - run: terraform destroy -auto-approve
