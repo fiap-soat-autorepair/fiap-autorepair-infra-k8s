@@ -20,6 +20,10 @@ resource "azurerm_api_management" "main" {
   publisher_name      = var.apim_publisher_name
   publisher_email     = var.apim_publisher_email
   sku_name            = "Consumption_0"
+
+  identity {
+    type = "SystemAssigned"
+  }
 }
 
 locals {
