@@ -29,6 +29,7 @@ env:
   ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
   TF_VAR_shared_resource_group_name: ${{ vars.SHARED_RESOURCE_GROUP }}
   TF_VAR_key_vault_name: ${{ vars.KEY_VAULT_NAME }}
+  TF_VAR_apim_publisher_email: ${{ vars.APIM_PUBLISHER_EMAIL }}
   # Opcional: sem ela, o agente do New Relic não é instalado (ver o README).
   TF_VAR_new_relic_license_key: ${{ secrets.NEW_RELIC_LICENSE_KEY }}
   TFSTATE_RESOURCE_GROUP: ${{ vars.SHARED_RESOURCE_GROUP }}

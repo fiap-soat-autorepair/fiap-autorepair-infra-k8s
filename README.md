@@ -1,11 +1,12 @@
 # fiap-autorepair-infra-k8s
 
-Infraestrutura Kubernetes do FIAP SOAT Tech Challenge, Fase 3: bootstrap da Azure (ticket 48), cluster AKS (ticket 50) e API Gateway (ticket 51).
+Infraestrutura Kubernetes do FIAP SOAT Tech Challenge, Fase 3: bootstrap da Azure (ticket 48), cluster AKS (ticket 50) e API Gateway (ticket 51). Variável da organização necessária, além das do bootstrap: `APIM_PUBLISHER_EMAIL` (e-mail exigido pela Azure ao criar o API Management).
 
 ## Sumário
 
 - [Estrutura](#estrutura)
 - [Cluster AKS](#cluster-aks)
+- [API Gateway](#api-gateway)
 - [Decisões](#decisões)
 - [Pipeline](#pipeline)
 - [Rodando localmente](#rodando-localmente)
@@ -31,6 +32,22 @@ terraform/   cluster AKS, ingress, agente do New Relic e segredos das aplicaçõ
 
 Homologação e produção dividem o cluster, cada uma no seu namespace. Os namespaces, os Deployments e os Secrets das aplicações são do deploy da API (ticket 52), não deste repo.
 
+## API Gateway
+
+API Management no tier Consumption (`apim-autorepair-<sufixo>`), na frente da API e da function. Endereço base: o output `gateway_url` (`https://apim-autorepair-<sufixo>.azure-api.net`).
+
+| Caminho no gateway | Destino | Criado por |
+|---|---|---|
+| `/<env>/api/...` | `http://<IP do ingress>/api/...` com `Host: api-<env>.autorepair.internal` → Traefik → API do namespace do ambiente | Este repo |
+| `/<env>/health/live` | `http://<IP do ingress>/health/live` com o `Host` do ambiente, só `GET`, sem JWT | Este repo (para o monitor de uptime, ticket 53) |
+| `/<env>/auth/...` | `https://<function app>/api/v1/auth/...` com a chave da function | Repo `fiap-autorepair-auth-function` |
+
+`<env>` é `hom` ou `prod`. Exemplo: `POST https://apim-autorepair-<sufixo>.azure-api.net/prod/auth/cpf`, depois `GET .../prod/api/v1/me/service-orders` com o token.
+
+Quando a requisição traz `Authorization`, o gateway valida o JWT (assinatura com a chave do ambiente, issuer e audience) e responde `401` se for inválido. Sem `Authorization`, a requisição passa: login de funcionário, consulta pública da OS e webhook (`X-Api-Key`) não usam token, e a API continua sendo quem decide o que exige autenticação.
+
+O Ingress da API em cada namespace precisa declarar o host do output `api_hosts` (ticket 52).
+
 ## Decisões
 
 O refinamento (backlog da API, ticket 50) fechou: AKS no tier Free, de 1 a 2 nós de 2 vCPUs, um cluster para os dois ambientes, ingress controller e agente do New Relic no cluster.
@@ -43,6 +60,12 @@ Propostas pelo assistente na sessão autônoma de 2026-12-26, **ainda não revis
 4. **IP público estático criado pelo Terraform.** O gateway precisa de um destino fixo. Um IP dinâmico mudaria a cada reinstalação do Traefik e exigiria um novo `apply` do gateway. Fica no resource group dos nós porque a identidade do AKS já gerencia esse grupo; em outro grupo, ela precisaria de um papel a mais.
 5. **New Relic só para a infraestrutura do cluster.** O agente coleta CPU e memória de nós e pods. Traces, logs e métricas de negócio vêm das aplicações por OTLP (ticket 46). `lowDataMode` ligado e os coletores de logs e Prometheus desligados, para caber no plano gratuito.
 6. **Chaves do JWT e do webhook geradas aqui, uma por ambiente.** Este repo também cria o gateway, que precisa da chave do JWT. As chaves vão para o Key Vault, de onde a API e a function as leem. A license key do New Relic entra como segredo do GitHub (`NEW_RELIC_LICENSE_KEY`) e sai no Key Vault já no formato do cabeçalho OTLP (`api-key=...`), pronto para as aplicações.
+7. **O gateway só valida o JWT quando há um.** O refinamento decidiu que o gateway valida antes de repassar. Exigir token em tudo quebraria o login de funcionário, a consulta pública da OS e o webhook, que não usam JWT. Assim, token inválido ou expirado é barrado na borda, e a ausência de token fica com a API, que conhece as rotas. Rejeitado: listar no gateway quais rotas exigem token, o que duplicaria a autorização da API e se desatualizaria a cada rota nova.
+8. **Um API Management para os dois ambientes, separados por caminho** (`/hom/...`, `/prod/...`). O tier Consumption cobra por chamada, com 1 milhão grátis por mês, mas cada instância é mais um recurso para criar e destruir. Rejeitado: uma instância por ambiente.
+9. **A rota `/auth` é criada pelo repo da function, não por este (desvio do que foi dito ao usuário antes).** Na conversa sobre o API Management, o assistente disse que a chave da function iria para o Key Vault e seria lida daqui. Na implementação, isso criou uma dependência circular: este repo teria de ler um segredo que só existe depois do `apply` da function, que por sua vez depende do Key Vault e do banco provisionados antes. O repo da function, que conhece a própria URL e a própria chave, registra a sua API no gateway existente (que encontra pelo resource group). A chave nunca sai da Azure. Rejeitado: o fluxo pelo Key Vault, que exigiria aplicar este repo duas vezes na primeira subida.
+10. **Sem limite de requisições por IP: o tier Consumption não tem `rate-limit-by-key`.** A mitigação do login só com CPF (decisão 2 do ticket 45, "limitar requisições por IP no gateway") **não é possível neste tier**. A política `rate-limit` existe, mas conta por assinatura (subscription key), e o login é anônimo. **Decisão pendente do usuário.** Alternativas: (a) manter o Consumption e compensar com um alerta no New Relic sobre `auth.customer.authentications{result=customer_not_found}` (ticket 53), registrando o risco no ADR (ticket 54); (b) limitar a escala da function (`maximum_instance_count`), o que limita a vazão total mas não por IP; (c) Kong no cluster, o plano B do refinamento, que tem limite por IP mas põe o `/auth` atrás do AKS; (d) tier Developer do API Management, com custo fixo mensal que o crédito não comporta. O assistente recomenda (a) + (b).
+11. **Backend em HTTP para o IP público do ingress.** O tráfego do gateway até o Traefik não é criptografado, e o IP do ingress aceita conexões diretas, que pulam a validação de JWT do gateway (a API continua validando). Rede privada (VNet no gateway) não existe no tier Consumption. Custo aceito num projeto acadêmico; registrar no ADR.
+12. **Hotspots do Sonar `terraform:S6380` nas APIs do gateway são aceitos.** O `openid_authentication` da definição da API só documenta o servidor de autorização no portal do desenvolvedor; quem valida o token é a policy `validate-jwt` (decisão 7), e a rota de health é pública de propósito. O `sign_in` é do portal do desenvolvedor, que o tier Consumption não tem. O gateway ganhou identidade gerenciada só para fechar o `S6378`; nada usa essa identidade hoje.
 
 ## Pipeline
 

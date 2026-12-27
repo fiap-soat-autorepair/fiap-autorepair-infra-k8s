@@ -56,3 +56,26 @@ variable "new_relic_otlp_endpoint" {
   type        = string
   default     = "https://otlp.nr-data.net:4318"
 }
+
+variable "apim_publisher_name" {
+  description = "Nome do publicador do API Management (aparece só no portal da Azure)."
+  type        = string
+  default     = "FIAP SOAT AutoRepair"
+}
+
+variable "apim_publisher_email" {
+  description = "E-mail do publicador do API Management, obrigatório para a Azure. Vem da variável APIM_PUBLISHER_EMAIL da organização."
+  type        = string
+}
+
+variable "jwt_issuer" {
+  description = "Issuer dos tokens emitidos pela API e pela function (Jwt__Issuer)."
+  type        = string
+  default     = "Fiap.Workshop"
+}
+
+variable "jwt_audience" {
+  description = "Audience dos tokens emitidos pela API e pela function (Jwt__Audience)."
+  type        = string
+  default     = "Fiap.Workshop"
+}
